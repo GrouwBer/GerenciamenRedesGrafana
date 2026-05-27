@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Observability Stack Demo</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            colors: {
+              grafana: { dark: '#111217', card: '#181b1f', border: '#2c323a', orange: '#f35a00' }
+            }
+          }
+        }
+      }
+    </script>
+  </head>
+  <body class="bg-grafana-dark text-slate-200 min-h-screen font-sans antialiased">
+
+    <header class="border-b border-grafana-border bg-grafana-card/80 p-4 sticky top-0 z-50">
+      <div class="max-w-7xl mx-auto flex flex-col sm:flex-row justify-between items-center gap-4">
+        <div>
+          <h1 class="text-xl font-bold text-white flex items-center gap-2">
+            <span class="p-1.5 bg-orange-600 rounded">📊</span> Stack Control Center
+          </h1>
+        </div>
+        <div class="flex items-center gap-2 text-xs bg-slate-950 px-3 py-1.5 rounded border border-grafana-border">
+          <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+          <span>API Ativa (Port 3000)</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto p-4 md:p-6 space-y-6">
+      
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div class="bg-grafana-card border border-grafana-border rounded-xl p-5">
+          <h3 class="text-white font-bold mb-3 border-b border-grafana-border pb-2">Registrar Utilizador</h3>
+          <div class="space-y-3">
+            <input id="reg_name" type="text" placeholder="Nome" class="w-full bg-slate-950 border border-grafana-border rounded p-2 text-sm text-white" />
+            <input id="reg_email" type="email" placeholder="E-mail" class="w-full bg-slate-950 border border-grafana-border rounded p-2 text-sm text-white" />
+            <button id="btn_register" class="w-full bg-orange-600 hover:bg-orange-500 text-white font-semibold py-2 rounded text-sm">Criar Conta</button>
+          </div>
+        </div>
+
+        <div class="bg-grafana-card border border-grafana-border rounded-xl p-5">
+          <h3 class="text-white font-bold mb-3 border-b border-grafana-border pb-2">Autenticação</h3>
+          <div class="space-y-3">
+            <input id="login_email" type="email" placeholder="E-mail" class="w-full bg-slate-950 border border-grafana-border rounded p-2 text-sm text-white" />
+            <button id="btn_login" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-semibold py-2 rounded text-sm">Simular Requisições de Login</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="lg:col-span-2 bg-grafana-card border border-grafana-border rounded-xl overflow-hidden flex flex-col">
+          <div class="p-4 border-b border-grafana-border bg-slate-900/40 flex justify-between items-center">
+            <h3 class="text-white font-bold text-sm">Base de Dados (In-Memory)</h3>
+            <button id="btn_refresh" class="bg-slate-800 hover:bg-slate-700 text-xs px-3 py-1 rounded border border-grafana-border">Sincronizar</button>
+          </div>
+          <div class="overflow-x-auto flex-1 min-h-[260px]">
+            <table class="w-full text-left text-sm text-slate-300">
+              <thead class="bg-grafana-dark text-[11px] uppercase tracking-wider text-slate-400">
+                <tr>
+                  <th class="p-3">Nome</th>
+                  <th class="p-3">E-mail</th>
+                  <th class="p-3 text-right">Ações</th>
+                </tr>
+              </thead>
+              <tbody id="users_tbody" class="divide-y divide-grafana-border/40"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="bg-grafana-card border border-grafana-border rounded-xl p-5 space-y-4">
+          <h3 class="text-white font-bold border-b border-grafana-border pb-2 text-md text-red-400">⚠️ Engenharia de Caos</h3>
+          
+          <div class="bg-slate-950 p-3 rounded border border-grafana-border flex items-center justify-between">
+            <span class="text-xs font-bold text-white">TAXA DE ERRO (500)</span>
+            <select id="chaos_errors" class="bg-grafana-card border border-grafana-border text-xs rounded p-1 text-white">
+              <option value="false">Desativado</option>
+              <option value="true">Ativado 🔴</option>
+            </select>
+          </div>
+
+          <div class="bg-slate-950 p-3 rounded border border-grafana-border flex items-center justify-between">
+            <span class="text-xs font-bold text-white">ESTRESSE DE CPU</span>
+            <select id="chaos_cpu" class="bg-grafana-card border border-grafana-border text-xs rounded p-1 text-white">
+              <option value="false">Desativado</option>
+              <option value="true">Ativado 🔴</option>
+            </select>
+          </div>
+
+          <div class="bg-slate-950 p-3 rounded border border-grafana-border flex items-center justify-between">
+            <span class="text-xs font-bold text-white">VAZAMENTO DE MEMÓRIA</span>
+            <select id="chaos_memory" class="bg-grafana-card border border-grafana-border text-xs rounded p-1 text-white">
+              <option value="false">Desativado</option>
+              <option value="true">Ativado 🔴</option>
+            </select>
+          </div>
+
+          <div class="bg-slate-950 p-3 rounded border border-grafana-border flex items-center justify-between">
+            <span class="text-xs font-bold text-white">INUNDAÇÃO DE LOGS (5l/s)</span>
+            <select id="chaos_logs" class="bg-grafana-card border border-grafana-border text-xs rounded p-1 text-white">
+              <option value="false">Desativado</option>
+              <option value="true">Ativado 🔴</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-slate-950 border border-grafana-border rounded-xl overflow-hidden shadow-2xl">
+        <div class="bg-slate-900 px-4 py-2 text-xs font-mono text-slate-400 border-b border-grafana-border">Console Live Terminal Output</div>
+        <pre id="console_out" class="p-4 font-mono text-xs text-emerald-400 h-40 overflow-y-auto leading-relaxed bg-slate-950"></pre>
+      </div>
+    </main>
+
+    <script>
+      const outEl = document.getElementById("console_out");
+      let clientTrafficInterval = null;
+
+      
+      function printLog(msg) {
+        const time = new Date().toLocaleTimeString();
+        outEl.innerHTML = `<span class="text-slate-500">[${time}]</span> ${msg}\n` + outEl.innerHTML;
+      }
+
+      async function request(url, data = null, method = "GET") {
+        try {
+          const options = { method, headers: { "Content-Type": "application/json" } };
+          if (data) options.body = JSON.stringify(data);
+          const res = await fetch(url, options);
+          const json = await res.json();
+          if (json && typeof json === "object") {
+            json.status = res.status;
+          }
+          return json;
+        } catch (e) {
+          printLog(`Erro na ligação: ${e.message}`);
+        }
+      }
+
+      async function renderUsers() {
+        const tbody = document.getElementById("users_tbody");
+        tbody.innerHTML = "";
+        const data = await request("/users");
+        if (!data) return;
+        data.forEach(u => {
+          const tr = document.createElement("tr");
+          tr.className = "hover:bg-slate-800/30";
+          tr.innerHTML = `
+            <td class="p-3 text-xs font-medium text-white">${u.name}</td>
+            <td class="p-3 text-xs text-slate-400">${u.email}</td>
+            <td class="p-3 text-right">
+              <button onclick="deleteUser('${u.id}')" class="bg-red-900/30 hover:bg-red-700 text-red-400 hover:text-white text-[10px] px-2 py-0.5 rounded border border-red-500/20">Deletar</button>
+            </td>
+          `;
+          tbody.appendChild(tr);
+        });
+      }
+
+      async function deleteUser(id) {
+        await request(`/users/${id}`, null, "DELETE");
+        printLog(`Comando enviado para remover ID: ${id}`);
+        renderUsers();
+      }
+
+      document.getElementById("btn_register").addEventListener("click", async () => {
+        const name = document.getElementById("reg_name").value;
+        const email = document.getElementById("reg_email").value;
+        const res = await request("/register", { name, email }, "POST");
+        printLog(`Novo utilizador registado: ${res.email}`);
+        renderUsers();
+      });
+
+      document.getElementById("btn_login").addEventListener("click", async () => {
+        const email = document.getElementById("login_email").value;
+        const res = await request("/login", { email }, "POST");
+        if (res && res.error) {
+          const statusCode = res.status || 401;
+          if (statusCode === 500) {
+            printLog(`💥 Erro do Servidor: ${res.error} (Status: 500 Internal Server Error) ao tentar autenticar: ${email}`);
+          } else {
+            printLog(`❌ Falha na Autenticação: ${res.message || res.error} (Status: ${statusCode} Unauthorized) para o e-mail: ${email}`);
+          }
+        } else if (res) {
+          printLog(`✅ Autenticação realizada com sucesso para o e-mail: ${email}! Token: ${res.token}`);
+        }
+      });
+
+      document.getElementById("btn_refresh").addEventListener("click", renderUsers);
+
+      // EVENTOS DE CAOS INTERATIVO
+      document.getElementById("chaos_errors").addEventListener("change", async (e) => {
+        const active = e.target.value === "true";
+        await request("/chaos/error-rate", { active }, "POST");
+        printLog(`Estado de Injeção de Erros 500: ${active ? "ATIVADO" : "DESATIVADO"}`);
+      });
+
+      document.getElementById("chaos_cpu").addEventListener("change", async (e) => {
+        const active = e.target.value === "true";
+        await request("/chaos/cpu-overload", { active }, "POST");
+        printLog(`Estresse infinito de CPU em Background: ${active ? "LIGADO" : "DESLIGADO"}`);
+      });
+
+      document.getElementById("chaos_memory").addEventListener("change", async (e) => {
+        const active = e.target.value === "true";
+        await request("/chaos/memory-overload", { active }, "POST");
+        printLog(`Vazamento de Memória progressivo (alocador contínuo): ${active ? "LIGADO" : "DESLIGADO"}`);
+      });
+
+      // NOVO: Ouvinte de evento para inundação contínua de logs e estresse de rede ativo
+      document.getElementById("chaos_logs").addEventListener("change", async (e) => {
+        const active = e.target.value === "true";
+        await request("/chaos/log-flood", { active }, "POST");
+        printLog(`Inundação automática de logs em background: ${active ? "ATIVADA" : "DESATIVADA"}`);
+
+        // Simular tráfego de rede ativo do cliente (gerar requisições contínuas)
+        if (active) {
+          if (!clientTrafficInterval) {
+            printLog("Tráfego de rede ativo iniciado pelo cliente (10 requisições/s)...");
+            clientTrafficInterval = setInterval(async () => {
+              try {
+                // 1. Simular Download (cliente puxa lista de usuários do servidor)
+                await fetch("/users");
+                
+                // 2. Simular Upload (cliente envia payload de 5KB para o login do servidor)
+                await fetch("/login", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    email: "estresse-rede@empresa.com",
+                    payload_estresse: "X".repeat(5000) // Envia 5KB de dados para gerar tráfego de upload
+                  })
+                });
+              } catch (err) {
+                // Silenciar erros de rede durante estresse
+              }
+            }, 100); // 10 repetições por segundo = 20 requisições por segundo
+          }
+        } else {
+          if (clientTrafficInterval) {
+            clearInterval(clientTrafficInterval);
+            clientTrafficInterval = null;
+            printLog("Tráfego de rede ativo do cliente parado.");
+          }
+        }
+      });
+
+      // Inicialização
+      renderUsers();
+    </script>
+  </body>
+</html>
