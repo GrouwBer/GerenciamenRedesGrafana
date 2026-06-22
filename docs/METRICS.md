@@ -72,3 +72,48 @@ Todas as métricas são expostas em `GET /metrics` e coletadas pelo Prometheus a
 - `node_process_heap_bytes_used`
 - `node_eventloop_lag_seconds`
 - E outras métricas padrão do runtime
+
+---
+
+## Queries Úteis para Grafana
+
+```promql
+# Taxa de pedidos por minuto
+rate(pedidos_criados_total[1m])
+
+# Taxa de aprovação de pagamentos (%)
+sum(rate(pagamentos_total{status="aprovado"}[5m])) / sum(rate(pagamentos_total[5m])) * 100
+
+# Valor médio dos pedidos (em reais)
+rate(pedido_valor_sum[5m]) / rate(pedido_valor_count[5m])
+
+# Produtos com menos de 5 unidades em estoque
+estoque_atual < 5
+
+# Receita por minuto (em reais)
+rate(receita_total[1m]) / 100
+
+# Itens vendidos por categoria (por minuto)
+sum(rate(produtos_vendidos_total[1m])) by (categoria)
+
+# Tempo médio de checkout (segundos)
+rate(checkout_duracao_segundos_sum[5m]) / rate(checkout_duracao_segundos_count[5m])
+
+# Taxa de erro HTTP (%)
+(sum(rate(http_requests_total{status_code=~"5.."}[1m])) or vector(0)) / sum(rate(http_requests_total[1m])) * 100
+```
+
+---
+
+## Health Check
+
+`GET /health` retorna status do sistema:
+
+```json
+{
+  "status": "UP",
+  "produtos": 10,
+  "pedidos": 0,
+  "carrinhosAtivos": 0
+}
+```
