@@ -174,6 +174,12 @@ function emitLog(level, msg, extra = {}) {
 }
 
 // ============================================================
+// INICIALIZAÇÃO DO EXPRESS
+// ============================================================
+const app = express();
+app.use(express.json());
+
+// ============================================================
 // MIDDLEWARE DE MÉTRICAS & ERROS INJETADOS
 // ============================================================
 app.use((req, res, next) => {
@@ -310,15 +316,23 @@ app.get("/produtos/:id", (req, res) => {
 
 app.post("/produtos", (req, res) => {
   const { nome, descricao, preco, estoque, categoria } = req.body;
-  if (!nome || !preco) {
+  if (!nome || preco === undefined || preco === null) {
     return res.status(400).json({ error: "Nome e preço são obrigatórios" });
+  }
+  const precoParsed = parseInt(preco);
+  if (isNaN(precoParsed) || precoParsed <= 0) {
+    return res.status(400).json({ error: "Preço deve ser um número positivo" });
+  }
+  const estoqueParsed = parseInt(estoque);
+  if (estoque !== undefined && estoque !== null && (isNaN(estoqueParsed) || estoqueParsed < 0)) {
+    return res.status(400).json({ error: "Estoque não pode ser negativo" });
   }
   const newProduct = {
     id: `p${nextProductId++}`,
     nome,
     descricao: descricao || "",
-    preco: parseInt(preco),
-    estoque: parseInt(estoque) || 0,
+    preco: precoParsed,
+    estoque: isNaN(estoqueParsed) ? 0 : estoqueParsed,
     categoria: categoria || "geral"
   };
   products.push(newProduct);
@@ -369,15 +383,20 @@ app.post("/carrinho", (req, res) => {
   const sessionId = req.query.sessionId || "default";
   const { productId, quantity } = req.body;
 
-  if (!productId || !quantity) {
+  if (!productId || quantity === undefined || quantity === null) {
     return res.status(400).json({ error: "productId e quantity são obrigatórios" });
+  }
+
+  const quantityParsed = parseInt(quantity);
+  if (isNaN(quantityParsed) || quantityParsed <= 0 || !Number.isInteger(quantityParsed)) {
+    return res.status(400).json({ error: "quantity deve ser um número inteiro positivo" });
   }
 
   const product = products.find(p => p.id === productId);
   if (!product) {
     return res.status(404).json({ error: "Produto não encontrado" });
   }
-  if (product.estoque < quantity) {
+  if (product.estoque < quantityParsed) {
     return res.status(400).json({ error: `Estoque insuficiente. Disponível: ${product.estoque}` });
   }
 
@@ -388,13 +407,13 @@ app.post("/carrinho", (req, res) => {
 
   const existingItem = carts[sessionId].items.find(i => i.productId === productId);
   if (existingItem) {
-    existingItem.quantity += parseInt(quantity);
+    existingItem.quantity += quantityParsed;
   } else {
     carts[sessionId].items.push({
       productId: product.id,
       nome: product.nome,
       precoUnitario: product.preco,
-      quantity: parseInt(quantity)
+      quantity: quantityParsed
     });
   }
 

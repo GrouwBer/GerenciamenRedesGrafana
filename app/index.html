@@ -136,6 +136,12 @@
       document.getElementById("cart_session").textContent = SESSION_ID;
       let clientTrafficInterval = null;
 
+      function escapeHtml(str) {
+        const div = document.createElement("div");
+        div.textContent = str;
+        return div.innerHTML;
+      }
+
       function printLog(msg) {
         const time = new Date().toLocaleTimeString();
         outEl.innerHTML = `<span class="text-slate-500">[${time}]</span> ${msg}\n` + outEl.innerHTML;
@@ -176,14 +182,18 @@
           if (outOfStock) stockBadge = '<span class="text-xs bg-red-900/30 text-red-400 px-1.5 py-0.5 rounded">Esgotado</span>';
           else if (lowStock) stockBadge = '<span class="text-xs bg-yellow-900/30 text-yellow-400 px-1.5 py-0.5 rounded">Só ' + p.estoque + ' un.</span>';
 
+          const nomeEscaped = escapeHtml(p.nome);
+          const descEscaped = escapeHtml(p.descricao);
+          const catEscaped = escapeHtml(p.categoria);
+
           return `
             <div class="bg-dark-card border border-dark-border rounded-xl p-4 flex flex-col hover:border-slate-500 transition">
               <div class="flex justify-between items-start mb-2">
-                <span class="text-[10px] uppercase tracking-wider text-slate-500 bg-slate-950 px-2 py-0.5 rounded">${p.categoria}</span>
+                <span class="text-[10px] uppercase tracking-wider text-slate-500 bg-slate-950 px-2 py-0.5 rounded">${catEscaped}</span>
                 ${stockBadge}
               </div>
-              <h4 class="text-white font-semibold text-sm mb-1">${p.nome}</h4>
-              <p class="text-xs text-slate-400 mb-3 flex-1">${p.descricao}</p>
+              <h4 class="text-white font-semibold text-sm mb-1">${nomeEscaped}</h4>
+              <p class="text-xs text-slate-400 mb-3 flex-1">${descEscaped}</p>
               <div class="flex items-center justify-between">
                 <span class="text-brand-accent font-bold text-lg">${formatPrice(p.preco)}</span>
                 <button onclick="addToCart('${p.id}', 1)" ${outOfStock ? "disabled" : ""}
@@ -239,7 +249,7 @@
           cartItems.innerHTML = data.items.map((item, i) => `
             <div class="flex justify-between items-center bg-slate-950 p-2 rounded border border-dark-border text-xs">
               <div class="flex-1">
-                <span class="text-white font-medium">${item.nome}</span>
+                <span class="text-white font-medium">${escapeHtml(item.nome)}</span>
                 <span class="text-slate-400 ml-2">x${item.quantity}</span>
               </div>
               <div class="flex items-center gap-2">
@@ -296,7 +306,7 @@
             ? `<button onclick="payOrder('${order.id}')" class="bg-blue-600 hover:bg-blue-500 text-white text-[10px] px-2 py-1 rounded transition">Pagar 💰</button>`
             : "";
 
-          const itemsList = order.items.map(i => `${i.nome} x${i.quantity}`).join(", ");
+          const itemsList = order.items.map(i => `${escapeHtml(i.nome)} x${i.quantity}`).join(", ");
 
           return `
             <div class="bg-slate-950 p-3 rounded border border-dark-border text-xs">
