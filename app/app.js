@@ -11,16 +11,18 @@ if (!isMainThread) {
   }
 }
 
+// ============================================================
 // CONFIGURAÇÃO DE MÉTRICAS (PROMETHEUS)
+// ============================================================
 promClient.collectDefaultMetrics({ prefix: "node_" });
 
+// --- Métricas HTTP existentes ---
 const httpRequestsTotal = new promClient.Counter({
   name: "http_requests_total",
   help: "Total de requisições HTTP recebidas",
   labelNames: ["method", "route", "status_code"]
 });
 
-// Novas Métricas Escolares (CPU, Memória, Rede, Quantidade de Logs)
 const logsGeneratedTotal = new promClient.Counter({
   name: "logs_generated_total",
   help: "Quantidade total de logs gerados pela aplicacao",
@@ -39,7 +41,6 @@ const httpResponseBytesTotal = new promClient.Counter({
   labelNames: ["method", "route", "status_code"]
 });
 
-
 const appMemoryUsageBytes = new promClient.Gauge({
   name: "app_memory_usage_bytes",
   help: "Uso real de memória RAM do processo Node.js (RSS)"
@@ -50,7 +51,7 @@ const appCpuUsagePercent = new promClient.Gauge({
   help: "Uso real de CPU do processo Node.js em percentual (0 a 100%)"
 });
 
-
+// --- Métricas de Caos existentes ---
 const chaosCpuActive = new promClient.Gauge({
   name: "chaos_cpu_active",
   help: "Indica se o teste de estresse de CPU está ativo (1 = ativo, 0 = inativo)"
@@ -77,23 +78,93 @@ chaosMemoryActive.set(0);
 chaosErrorRateActive.set(0);
 chaosLogFloodActive.set(0);
 
+// --- NOVAS Métricas de E-commerce ---
+const pedidosCriadosTotal = new promClient.Counter({
+  name: "pedidos_criados_total",
+  help: "Total de pedidos finalizados",
+  labelNames: ["status"]
+});
 
-const app = express();
-app.use(express.json());
+const pagamentosTotal = new promClient.Counter({
+  name: "pagamentos_total",
+  help: "Total de pagamentos processados",
+  labelNames: ["status"]
+});
 
+const produtosVendidosTotal = new promClient.Counter({
+  name: "produtos_vendidos_total",
+  help: "Quantidade total de itens vendidos",
+  labelNames: ["categoria"]
+});
+
+const receitaTotal = new promClient.Counter({
+  name: "receita_total",
+  help: "Valor total em vendas (centavos)"
+});
+
+const estoqueAtual = new promClient.Gauge({
+  name: "estoque_atual",
+  help: "Quantidade atual em estoque por produto",
+  labelNames: ["produto_id", "produto_nome"]
+});
+
+const carrinhosAtivos = new promClient.Gauge({
+  name: "carrinhos_ativos",
+  help: "Número de carrinhos abertos no momento"
+});
+
+const pedidoValor = new promClient.Histogram({
+  name: "pedido_valor",
+  help: "Distribuição dos valores dos pedidos",
+  buckets: [10, 50, 100, 200, 500, 1000]
+});
+
+const checkoutDuracaoSegundos = new promClient.Histogram({
+  name: "checkout_duracao_segundos",
+  help: "Tempo de processamento do checkout em segundos",
+  buckets: [0.1, 0.25, 0.5, 1, 2, 5]
+});
+
+// ============================================================
 // ESTADO DO SISTEMA (Em Memória)
+// ============================================================
 let users = [{ id: "1", name: "Aldo Cesar", email: "aldo@empresa.com", role: "admin" }];
 let chaosErrorRate = false;
 let cpuWorkers = [];
 let memoryChunks = [];
 let memoryInterval = null;
-let logFloodInterval = null; // <-- Controle da inundação de logs
+let logFloodInterval = null;
 
+// --- Estado do E-commerce ---
+let products = [
+  { id: "p1", nome: "Notebook Gamer RTX 4060", descricao: "Intel i7, 16GB RAM, SSD 512GB", preco: 459900, estoque: 15, categoria: "eletronicos" },
+  { id: "p2", nome: "Smartphone Galaxy S25", descricao: "128GB, Câmera 50MP, 5G", preco: 329900, estoque: 23, categoria: "eletronicos" },
+  { id: "p3", nome: "Fone Bluetooth ANC", descricao: "Cancelamento de ruído ativo, 30h bateria", preco: 29990, estoque: 50, categoria: "acessorios" },
+  { id: "p4", nome: "Monitor Ultrawide 34''", descricao: "3440x1440, 144Hz, Curvo", preco: 289900, estoque: 8, categoria: "eletronicos" },
+  { id: "p5", nome: "Teclado Mecânico RGB", descricao: "Switch Blue, Layout ABNT2", preco: 34990, estoque: 40, categoria: "perifericos" },
+  { id: "p6", nome: "Mouse Gamer 16000 DPI", descricao: "Sensor óptico, 8 botões programáveis", preco: 19990, estoque: 35, categoria: "perifericos" },
+  { id: "p7", nome: "Webcam 4K Pro", descricao: "Autofoco, Microfone integrado", preco: 45990, estoque: 3, categoria: "acessorios" },
+  { id: "p8", nome: "SSD NVMe 1TB", descricao: "Leitura 7000MB/s, PCIe 4.0", preco: 49990, estoque: 60, categoria: "componentes" },
+  { id: "p9", nome: "Cadeira Gamer Ergonômica", descricao: "Reclinável, Apoio lombar ajustável", preco: 189900, estoque: 12, categoria: "moveis" },
+  { id: "p10", nome: "Hub USB-C 7 Portas", descricao: "HDMI 4K, USB 3.0, Leitor SD", preco: 15990, estoque: 0, categoria: "acessorios" }
+];
+
+let nextProductId = 11;
+
+let carts = {}; // { sessionId: { items: [{ productId, quantity, precoUnitario }], updatedAt: timestamp } }
+let orders = []; // { id, sessionId, items, total, status, paymentStatus, createdAt }
+
+// Inicializar gauges de estoque
+products.forEach(p => {
+  estoqueAtual.set({ produto_id: p.id, produto_nome: p.nome }, p.estoque);
+});
+carrinhosAtivos.set(0);
+
+// ============================================================
 // FUNÇÃO AUXILIAR DE LOGS (Formato JSON limpo para o Promtail/Loki)
+// ============================================================
 function emitLog(level, msg, extra = {}) {
-  // Incrementar quantidade de logs gerados
   logsGeneratedTotal.inc({ level });
-
   console.log(JSON.stringify({
     level,
     ts: new Date().toISOString(),
@@ -102,18 +173,22 @@ function emitLog(level, msg, extra = {}) {
   }));
 }
 
+// ============================================================
+// INICIALIZAÇÃO DO EXPRESS
+// ============================================================
+const app = express();
+app.use(express.json());
+
+// ============================================================
 // MIDDLEWARE DE MÉTRICAS & ERROS INJETADOS
+// ============================================================
 app.use((req, res, next) => {
   // Simulação de Taxa de Erro Crítica no /login
   if (chaosErrorRate && req.path === "/login") {
     if (Math.random() < 0.5) {
       emitLog("error", `Erro interno do servidor (Database Connection Timeout) na rota ${req.path}. Código de erro: 500`, { path: req.path, status_code: 500 });
       res.status(500).json({ error: "internal_server_error_chaos" });
-      
-      // Registrar a métrica de erro antes de abortar
       httpRequestsTotal.inc({ method: req.method, route: req.path, status_code: "500" }, 1);
-      
-      // Registrar tráfego de rede para erro de login (Download e Upload)
       const reqContentLength = req.get("Content-Length") || req.headers["content-length"];
       const reqBytes = reqContentLength ? parseInt(reqContentLength, 10) : 0;
       httpRequestBytesTotal.inc({ method: req.method, route: req.path }, reqBytes);
@@ -125,74 +200,63 @@ app.use((req, res, next) => {
   res.on("finish", () => {
     const route = req.route ? req.route.path : req.path;
     const statusCode = String(res.statusCode);
-    
-    // Incrementar requisições HTTP totais
+
     httpRequestsTotal.inc({
       method: req.method,
       route: route,
       status_code: statusCode
     }, 1);
 
-    // Incrementar bytes recebidos (Download do Servidor / Request)
     const reqContentLength = req.get("Content-Length") || req.headers["content-length"];
     const reqBytes = reqContentLength ? parseInt(reqContentLength, 10) : 0;
-    httpRequestBytesTotal.inc({
-      method: req.method,
-      route: route
-    }, reqBytes);
+    httpRequestBytesTotal.inc({ method: req.method, route: route }, reqBytes);
 
-    // Incrementar bytes enviados (Upload do Servidor / Response)
     const contentLength = res.get("Content-Length");
     const bytes = contentLength ? parseInt(contentLength, 10) : 0;
-    httpResponseBytesTotal.inc({
-      method: req.method,
-      route: route,
-      status_code: statusCode
-    }, bytes);
+    httpResponseBytesTotal.inc({ method: req.method, route: route, status_code: statusCode }, bytes);
   });
   next();
 });
 
+// ============================================================
 // ROTAS DA INTERFACE VISUAL
+// ============================================================
 app.get("/", (req, res) => {
   res.sendFile(path.join(__dirname, "index.html"));
 });
 
-// Variáveis e função auxiliar para calcular o uso real de CPU do processo Node.js (0 a 100%)
+// ============================================================
+// CÁLCULO DE CPU
+// ============================================================
 let startCpu = process.cpuUsage();
 let startTime = process.hrtime();
 
 function getCpuUsagePercent() {
   const elapCpu = process.cpuUsage(startCpu);
   const elapTime = process.hrtime(startTime);
-  
-  // Reseta referências para o próximo intervalo de cálculo
   startCpu = process.cpuUsage();
   startTime = process.hrtime();
-  
   const elapTimeMS = elapTime[0] * 1000 + elapTime[1] / 1000000;
   const elapCpuMS = (elapCpu.user + elapCpu.system) / 1000;
-  
   let percent = (elapCpuMS / elapTimeMS) * 100;
   if (percent > 100) percent = 100;
   if (isNaN(percent)) percent = 0;
-  
   return percent;
 }
 
+// ============================================================
 // ROTA DE MÉTRICAS DO PROMETHEUS
+// ============================================================
 app.get("/metrics", async (req, res) => {
-  // Atualizar uso de memória real da aplicação na hora da raspagem
   appMemoryUsageBytes.set(process.memoryUsage().rss);
-  
-  // Atualizar uso de CPU real da aplicação na hora da raspagem
   appCpuUsagePercent.set(getCpuUsagePercent());
-  
   res.set("Content-Type", promClient.register.contentType);
   res.send(await promClient.register.metrics());
 });
 
-// ENDPOINTS DA APLICAÇÃO (AUTENTICAÇÃO & CRUD)
+// ============================================================
+// ENDPOINTS DE USUÁRIOS (AUTENTICAÇÃO & CRUD — mantidos)
+// ============================================================
 app.post("/register", (req, res) => {
   const { name, email } = req.body;
   const newUser = { id: crypto.randomUUID(), name, email, role: "user" };
@@ -204,13 +268,11 @@ app.post("/register", (req, res) => {
 app.post("/login", (req, res) => {
   const { email } = req.body;
   emitLog("info", `Tentativa de login iniciada para o e-mail: ${email}`, { email });
-
   const user = users.find(u => u.email === email);
   if (!user) {
     emitLog("warn", `Login falhou: Credenciais inválidas (E-mail não cadastrado: ${email}). Código de erro: 401`, { email, status_code: 401 });
     return res.status(401).json({ error: "unauthorized", message: "Credenciais inválidas: e-mail não cadastrado." });
   }
-
   emitLog("info", `Login realizado com sucesso para o e-mail: ${email}`, { email });
   res.json({ token: "mock_jwt_token_payload", user });
 });
@@ -235,10 +297,289 @@ app.delete("/users/:id", (req, res) => {
   res.json({ success: true });
 });
 
-// ENDPOINTS DE ENGENHARIA DE CAOS (LIGAR / DESLIGAR)
+// ============================================================
+// ENDPOINTS DO E-COMMERCE
+// ============================================================
+
+// --- CRUD de Produtos ---
+app.get("/produtos", (req, res) => {
+  res.json(products);
+});
+
+app.get("/produtos/:id", (req, res) => {
+  const product = products.find(p => p.id === req.params.id);
+  if (!product) {
+    return res.status(404).json({ error: "Produto não encontrado" });
+  }
+  res.json(product);
+});
+
+app.post("/produtos", (req, res) => {
+  const { nome, descricao, preco, estoque, categoria } = req.body;
+  if (!nome || preco === undefined || preco === null) {
+    return res.status(400).json({ error: "Nome e preço são obrigatórios" });
+  }
+  const precoParsed = parseInt(preco);
+  if (isNaN(precoParsed) || precoParsed <= 0) {
+    return res.status(400).json({ error: "Preço deve ser um número positivo" });
+  }
+  const estoqueParsed = parseInt(estoque);
+  if (estoque !== undefined && estoque !== null && (isNaN(estoqueParsed) || estoqueParsed < 0)) {
+    return res.status(400).json({ error: "Estoque não pode ser negativo" });
+  }
+  const newProduct = {
+    id: `p${nextProductId++}`,
+    nome,
+    descricao: descricao || "",
+    preco: precoParsed,
+    estoque: isNaN(estoqueParsed) ? 0 : estoqueParsed,
+    categoria: categoria || "geral"
+  };
+  products.push(newProduct);
+  estoqueAtual.set({ produto_id: newProduct.id, produto_nome: newProduct.nome }, newProduct.estoque);
+  emitLog("info", `Produto cadastrado: ${newProduct.nome} (ID: ${newProduct.id})`, { produtoId: newProduct.id, acao: "criar" });
+  res.status(201).json(newProduct);
+});
+
+app.put("/produtos/:id", (req, res) => {
+  const product = products.find(p => p.id === req.params.id);
+  if (!product) {
+    return res.status(404).json({ error: "Produto não encontrado" });
+  }
+  if (req.body.nome) product.nome = req.body.nome;
+  if (req.body.descricao) product.descricao = req.body.descricao;
+  if (req.body.preco !== undefined) product.preco = parseInt(req.body.preco);
+  if (req.body.estoque !== undefined) {
+    product.estoque = parseInt(req.body.estoque);
+    estoqueAtual.set({ produto_id: product.id, produto_nome: product.nome }, product.estoque);
+  }
+  if (req.body.categoria) product.categoria = req.body.categoria;
+  emitLog("info", `Produto atualizado: ${product.nome} (ID: ${product.id})`, { produtoId: product.id, acao: "editar" });
+  res.json(product);
+});
+
+app.delete("/produtos/:id", (req, res) => {
+  const product = products.find(p => p.id === req.params.id);
+  if (product) {
+    estoqueAtual.set({ produto_id: product.id, produto_nome: product.nome }, 0);
+  }
+  products = products.filter(p => p.id !== req.params.id);
+  emitLog("warn", `Produto removido: ${req.params.id}`, { produtoId: req.params.id, acao: "remover" });
+  res.json({ success: true });
+});
+
+// --- Carrinho de Compras ---
+app.get("/carrinho", (req, res) => {
+  const sessionId = req.query.sessionId || "default";
+  const cart = carts[sessionId];
+  if (!cart || cart.items.length === 0) {
+    return res.json({ sessionId, items: [], total: 0 });
+  }
+  const total = cart.items.reduce((sum, item) => sum + item.precoUnitario * item.quantity, 0);
+  res.json({ sessionId, items: cart.items, total });
+});
+
+app.post("/carrinho", (req, res) => {
+  const sessionId = req.query.sessionId || "default";
+  const { productId, quantity } = req.body;
+
+  if (!productId || quantity === undefined || quantity === null) {
+    return res.status(400).json({ error: "productId e quantity são obrigatórios" });
+  }
+
+  const quantityParsed = parseInt(quantity);
+  if (isNaN(quantityParsed) || quantityParsed <= 0 || !Number.isInteger(quantityParsed)) {
+    return res.status(400).json({ error: "quantity deve ser um número inteiro positivo" });
+  }
+
+  const product = products.find(p => p.id === productId);
+  if (!product) {
+    return res.status(404).json({ error: "Produto não encontrado" });
+  }
+  if (product.estoque < quantityParsed) {
+    return res.status(400).json({ error: `Estoque insuficiente. Disponível: ${product.estoque}` });
+  }
+
+  if (!carts[sessionId]) {
+    carts[sessionId] = { items: [], updatedAt: Date.now() };
+    carrinhosAtivos.inc(1);
+  }
+
+  const existingItem = carts[sessionId].items.find(i => i.productId === productId);
+  if (existingItem) {
+    existingItem.quantity += quantityParsed;
+  } else {
+    carts[sessionId].items.push({
+      productId: product.id,
+      nome: product.nome,
+      precoUnitario: product.preco,
+      quantity: quantityParsed
+    });
+  }
+
+  carts[sessionId].updatedAt = Date.now();
+  const total = carts[sessionId].items.reduce((sum, item) => sum + item.precoUnitario * item.quantity, 0);
+
+  emitLog("info", `Item adicionado ao carrinho: ${product.nome} x${quantity}`, { sessionId, productId, quantity });
+  res.json({ sessionId, items: carts[sessionId].items, total });
+});
+
+app.delete("/carrinho/:itemIndex", (req, res) => {
+  const sessionId = req.query.sessionId || "default";
+  const cart = carts[sessionId];
+  if (!cart) {
+    return res.status(404).json({ error: "Carrinho não encontrado" });
+  }
+  const index = parseInt(req.params.itemIndex);
+  if (isNaN(index) || index < 0 || index >= cart.items.length) {
+    return res.status(400).json({ error: "Índice de item inválido" });
+  }
+  const removed = cart.items[index];
+  cart.items.splice(index, 1);
+  cart.updatedAt = Date.now();
+
+  if (cart.items.length === 0) {
+    delete carts[sessionId];
+    carrinhosAtivos.dec(1);
+  }
+
+  emitLog("info", `Item removido do carrinho: ${removed.nome}`, { sessionId, productId: removed.productId });
+  res.json({ success: true });
+});
+
+// --- Pedidos / Checkout ---
+app.post("/pedidos", (req, res) => {
+  const sessionId = req.query.sessionId || "default";
+  const cart = carts[sessionId];
+
+  if (!cart || cart.items.length === 0) {
+    return res.status(400).json({ error: "Carrinho vazio. Adicione produtos antes de finalizar o pedido." });
+  }
+
+  const checkoutStart = Date.now();
+
+  // Validar estoque de todos os itens
+  for (const item of cart.items) {
+    const product = products.find(p => p.id === item.productId);
+    if (!product) {
+      return res.status(400).json({ error: `Produto ${item.productId} não encontrado` });
+    }
+    if (product.estoque < item.quantity) {
+      return res.status(400).json({ error: `Estoque insuficiente para ${product.nome}. Disponível: ${product.estoque}` });
+    }
+  }
+
+  // Reduzir estoque
+  const orderItems = cart.items.map(item => {
+    const product = products.find(p => p.id === item.productId);
+    product.estoque -= item.quantity;
+    estoqueAtual.set({ produto_id: product.id, produto_nome: product.nome }, product.estoque);
+    produtosVendidosTotal.inc({ categoria: product.categoria }, item.quantity);
+    return { ...item };
+  });
+
+  // Calcular total
+  const total = orderItems.reduce((sum, item) => sum + item.precoUnitario * item.quantity, 0);
+
+  // Criar pedido
+  const order = {
+    id: `ped-${crypto.randomUUID().slice(0, 8)}`,
+    sessionId,
+    items: orderItems,
+    total,
+    status: "pendente",
+    paymentStatus: "aguardando",
+    createdAt: new Date().toISOString()
+  };
+
+  orders.push(order);
+  pedidosCriadosTotal.inc({ status: "pendente" });
+  receitaTotal.inc(total);
+  pedidoValor.observe(total / 100); // em reais para o histograma
+
+  // Limpar carrinho
+  delete carts[sessionId];
+  carrinhosAtivos.dec(1);
+
+  // Calcular duração do checkout
+  const checkoutDuration = (Date.now() - checkoutStart) / 1000;
+  checkoutDuracaoSegundos.observe(checkoutDuration);
+
+  emitLog("info", `Pedido criado: ${order.id} — ${orderItems.length} itens, total R$ ${(total / 100).toFixed(2)}`, {
+    pedidoId: order.id,
+    valor: total,
+    itens: orderItems.length,
+    duracaoSegundos: checkoutDuration
+  });
+
+  res.status(201).json(order);
+});
+
+app.get("/pedidos", (req, res) => {
+  res.json(orders);
+});
+
+app.get("/pedidos/:id", (req, res) => {
+  const order = orders.find(o => o.id === req.params.id);
+  if (!order) {
+    return res.status(404).json({ error: "Pedido não encontrado" });
+  }
+  res.json(order);
+});
+
+// --- Pagamento Simulado ---
+app.post("/pedidos/:id/pagamento", (req, res) => {
+  const order = orders.find(o => o.id === req.params.id);
+  if (!order) {
+    return res.status(404).json({ error: "Pedido não encontrado" });
+  }
+  if (order.paymentStatus === "aprovado") {
+    return res.status(400).json({ error: "Pedido já foi pago" });
+  }
+  if (order.paymentStatus === "rejeitado") {
+    return res.status(400).json({ error: "Pagamento já foi rejeitado anteriormente" });
+  }
+
+  // 80% de chance de aprovação
+  const aprovado = Math.random() < 0.8;
+  order.paymentStatus = aprovado ? "aprovado" : "rejeitado";
+  order.status = aprovado ? "pago" : "pendente";
+
+  pagamentosTotal.inc({ status: aprovado ? "aprovado" : "rejeitado" });
+
+  if (aprovado) {
+    pedidosCriadosTotal.inc({ status: "pago" });
+  }
+
+  emitLog(aprovado ? "info" : "warn",
+    `Pagamento ${aprovado ? "aprovado" : "rejeitado"} para pedido ${order.id} — R$ ${(order.total / 100).toFixed(2)}`,
+    { pedidoId: order.id, status: order.paymentStatus, valor: order.total }
+  );
+
+  res.json({
+    pedidoId: order.id,
+    status: order.paymentStatus,
+    total: order.total,
+    mensagem: aprovado ? "Pagamento aprovado com sucesso!" : "Pagamento rejeitado pela operadora."
+  });
+});
+
+// --- Health Check ---
+app.get("/health", (req, res) => {
+  res.json({
+    status: "UP",
+    produtos: products.length,
+    pedidos: orders.length,
+    carrinhosAtivos: Object.keys(carts).length
+  });
+});
+
+// ============================================================
+// ENDPOINTS DE ENGENHARIA DE CAOS (mantidos integralmente)
+// ============================================================
 app.post("/chaos/error-rate", (req, res) => {
   chaosErrorRate = !!req.body.active;
-  chaosErrorRateActive.set(chaosErrorRate ? 1 : 0); // Atualizar Gauge para Prometheus
+  chaosErrorRateActive.set(chaosErrorRate ? 1 : 0);
   res.json({ active: chaosErrorRate });
 });
 
@@ -252,7 +593,7 @@ app.post("/chaos/cpu-overload", (req, res) => {
     cpuWorkers.forEach(w => w.terminate());
     cpuWorkers = [];
   }
-  chaosCpuActive.set(cpuWorkers.length > 0 ? 1 : 0); // Atualizar Gauge para Prometheus
+  chaosCpuActive.set(cpuWorkers.length > 0 ? 1 : 0);
   res.json({ active: cpuWorkers.length > 0 });
 });
 
@@ -273,18 +614,16 @@ app.post("/chaos/memory-overload", (req, res) => {
     memoryChunks = [];
     if (global.gc) global.gc();
   }
-  chaosMemoryActive.set(memoryInterval ? 1 : 0); // Atualizar Gauge para Prometheus
+  chaosMemoryActive.set(memoryInterval ? 1 : 0);
   res.json({ active: !!memoryInterval });
 });
 
-// NOVO: Endpoint para inundar o terminal de logs automaticamente
 app.post("/chaos/log-flood", (req, res) => {
   const { active } = req.body;
   if (active) {
     if (!logFloodInterval) {
       logFloodInterval = setInterval(() => {
-        // Envia logs repetidos de tentativas de login (tanto com sucesso quanto com erro 401)
-        const isSuccess = Math.random() < 0.2; // 20% sucesso, 80% falha 401
+        const isSuccess = Math.random() < 0.2;
         if (isSuccess) {
           const email = "aldo@empresa.com";
           emitLog("info", `Login realizado com sucesso para o e-mail: ${email}`, { email });
@@ -292,7 +631,7 @@ app.post("/chaos/log-flood", (req, res) => {
           const email = `usuario-inexistente-${Math.floor(Math.random() * 1000)}@empresa.com`;
           emitLog("warn", `Login falhou: Credenciais inválidas (E-mail não cadastrado: ${email}). Código de erro: 401`, { email, status_code: 401 });
         }
-      }, 200); // 5 logs por segundo
+      }, 200);
     }
   } else {
     if (logFloodInterval) {
@@ -300,10 +639,13 @@ app.post("/chaos/log-flood", (req, res) => {
       logFloodInterval = null;
     }
   }
-  chaosLogFloodActive.set(logFloodInterval ? 1 : 0); // Atualizar Gauge para Prometheus
+  chaosLogFloodActive.set(logFloodInterval ? 1 : 0);
   res.json({ active: !!logFloodInterval });
 });
 
+// ============================================================
+// INICIALIZAÇÃO DO SERVIDOR
+// ============================================================
 app.listen(3000, () => {
-  emitLog("info", "Servidor de observabilidade simplificado iniciado com sucesso na porta 3000", { port: 3000 });
+  emitLog("info", "Servidor de e-commerce com observabilidade iniciado na porta 3000", { port: 3000 });
 });
