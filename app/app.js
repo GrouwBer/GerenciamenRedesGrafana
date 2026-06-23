@@ -682,6 +682,10 @@ app.post("/chaos/log-flood", (req, res) => {
 // ============================================================
 // INICIALIZAÇÃO DO SERVIDOR
 // ============================================================
-app.listen(3000, () => {
-  emitLog("info", "Servidor de e-commerce com observabilidade iniciado na porta 3000", { port: 3000, traceId: "server-startup" });
-});
+if (require.main === module) {
+  app.listen(3000, () => {
+    emitLog("info", "Servidor de e-commerce com observabilidade iniciado na porta 3000", { port: 3000, traceId: "server-startup" });
+  });
+}
+
+module.exports = app;
