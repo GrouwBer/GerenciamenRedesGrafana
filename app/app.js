@@ -161,16 +161,32 @@ products.forEach(p => {
 carrinhosAtivos.set(0);
 
 // ============================================================
+// CONFIGURAÇÃO DE LOG LEVEL (via variável de ambiente)
+// ============================================================
+const LOG_LEVELS = { error: 0, warn: 1, info: 2, debug: 3 };
+const LOG_LEVEL = LOG_LEVELS[process.env.LOG_LEVEL] ?? LOG_LEVELS.info;
+
+// ============================================================
 // FUNÇÃO AUXILIAR DE LOGS (Formato JSON limpo para o Promtail/Loki)
 // ============================================================
 function emitLog(level, msg, extra = {}) {
+  if (LOG_LEVELS[level] === undefined) {
+    console.warn(`[emitLog] Nivel de log desconhecido: "${level}". Use: error, warn, info, debug. Mensagem original: ${msg}`);
+    return;
+  }
+  if (LOG_LEVELS[level] > LOG_LEVEL) return;
   logsGeneratedTotal.inc({ level });
-  console.log(JSON.stringify({
+  const logEntry = {
     level,
     ts: new Date().toISOString(),
     msg,
     ...extra
-  }));
+  };
+  // traceId é injetado pelo middleware — se presente no extra, sobe para o topo
+  if (extra.traceId) {
+    logEntry.traceId = extra.traceId;
+  }
+  console.log(JSON.stringify(logEntry));
 }
 
 // ============================================================
@@ -180,13 +196,22 @@ const app = express();
 app.use(express.json());
 
 // ============================================================
+// MIDDLEWARE DE TRACE ID (Tracing de requisições)
+// ============================================================
+app.use((req, res, next) => {
+  req.traceId = crypto.randomUUID();
+  res.setHeader("X-Trace-Id", req.traceId);
+  next();
+});
+
+// ============================================================
 // MIDDLEWARE DE MÉTRICAS & ERROS INJETADOS
 // ============================================================
 app.use((req, res, next) => {
   // Simulação de Taxa de Erro Crítica no /login
   if (chaosErrorRate && req.path === "/login") {
     if (Math.random() < 0.5) {
-      emitLog("error", `Erro interno do servidor (Database Connection Timeout) na rota ${req.path}. Código de erro: 500`, { path: req.path, status_code: 500 });
+      emitLog("error", `Erro interno do servidor (Database Connection Timeout) na rota ${req.path}. Código de erro: 500`, { path: req.path, status_code: 500, traceId: req.traceId });
       res.status(500).json({ error: "internal_server_error_chaos" });
       httpRequestsTotal.inc({ method: req.method, route: req.path, status_code: "500" }, 1);
       const reqContentLength = req.get("Content-Length") || req.headers["content-length"];
@@ -261,19 +286,19 @@ app.post("/register", (req, res) => {
   const { name, email } = req.body;
   const newUser = { id: crypto.randomUUID(), name, email, role: "user" };
   users.push(newUser);
-  emitLog("info", `Novo usuário registrado com sucesso. E-mail: ${newUser.email}, ID: ${newUser.id}`, { userId: newUser.id, email: newUser.email });
+  emitLog("info", `Novo usuário registrado com sucesso. E-mail: ${newUser.email}, ID: ${newUser.id}`, { userId: newUser.id, email: newUser.email, traceId: req.traceId });
   res.status(201).json(newUser);
 });
 
 app.post("/login", (req, res) => {
   const { email } = req.body;
-  emitLog("info", `Tentativa de login iniciada para o e-mail: ${email}`, { email });
+  emitLog("info", `Tentativa de login iniciada para o e-mail: ${email}`, { email, traceId: req.traceId });
   const user = users.find(u => u.email === email);
   if (!user) {
-    emitLog("warn", `Login falhou: Credenciais inválidas (E-mail não cadastrado: ${email}). Código de erro: 401`, { email, status_code: 401 });
+    emitLog("warn", `Login falhou: Credenciais inválidas (E-mail não cadastrado: ${email}). Código de erro: 401`, { email, status_code: 401, traceId: req.traceId });
     return res.status(401).json({ error: "unauthorized", message: "Credenciais inválidas: e-mail não cadastrado." });
   }
-  emitLog("info", `Login realizado com sucesso para o e-mail: ${email}`, { email });
+  emitLog("info", `Login realizado com sucesso para o e-mail: ${email}`, { email, traceId: req.traceId });
   res.json({ token: "mock_jwt_token_payload", user });
 });
 
@@ -287,13 +312,13 @@ app.put("/users/:id", (req, res) => {
     user.name = req.body.name || user.name;
     user.email = req.body.email || user.email;
   }
-  emitLog("info", `Dados do usuário atualizados. ID: ${req.params.id}`, { userId: req.params.id });
+  emitLog("info", `Dados do usuário atualizados. ID: ${req.params.id}`, { userId: req.params.id, traceId: req.traceId });
   res.json(user || { error: "not_found" });
 });
 
 app.delete("/users/:id", (req, res) => {
   users = users.filter(u => u.id !== req.params.id);
-  emitLog("warn", `Usuário removido do armazenamento. ID: ${req.params.id}`, { userId: req.params.id });
+  emitLog("warn", `Usuário removido do armazenamento. ID: ${req.params.id}`, { userId: req.params.id, traceId: req.traceId });
   res.json({ success: true });
 });
 
@@ -337,7 +362,7 @@ app.post("/produtos", (req, res) => {
   };
   products.push(newProduct);
   estoqueAtual.set({ produto_id: newProduct.id, produto_nome: newProduct.nome }, newProduct.estoque);
-  emitLog("info", `Produto cadastrado: ${newProduct.nome} (ID: ${newProduct.id})`, { produtoId: newProduct.id, acao: "criar" });
+  emitLog("info", `Produto cadastrado: ${newProduct.nome} (ID: ${newProduct.id})`, { produtoId: newProduct.id, acao: "criar", traceId: req.traceId });
   res.status(201).json(newProduct);
 });
 
@@ -348,13 +373,19 @@ app.put("/produtos/:id", (req, res) => {
   }
   if (req.body.nome) product.nome = req.body.nome;
   if (req.body.descricao) product.descricao = req.body.descricao;
-  if (req.body.preco !== undefined) product.preco = parseInt(req.body.preco);
+  if (req.body.preco !== undefined) {
+    const oldPreco = product.preco;
+    product.preco = parseInt(req.body.preco);
+    if (oldPreco !== product.preco) {
+      emitLog("warn", `Preço alterado: ${product.nome} (ID: ${product.id}) — R$ ${(oldPreco/100).toFixed(2)} → R$ ${(product.preco/100).toFixed(2)}`, { produtoId: product.id, acao: "alterar-preco", precoAntigo: oldPreco, precoNovo: product.preco, traceId: req.traceId });
+    }
+  }
   if (req.body.estoque !== undefined) {
     product.estoque = parseInt(req.body.estoque);
     estoqueAtual.set({ produto_id: product.id, produto_nome: product.nome }, product.estoque);
   }
   if (req.body.categoria) product.categoria = req.body.categoria;
-  emitLog("info", `Produto atualizado: ${product.nome} (ID: ${product.id})`, { produtoId: product.id, acao: "editar" });
+  emitLog("info", `Produto atualizado: ${product.nome} (ID: ${product.id})`, { produtoId: product.id, acao: "editar", traceId: req.traceId });
   res.json(product);
 });
 
@@ -364,7 +395,7 @@ app.delete("/produtos/:id", (req, res) => {
     estoqueAtual.set({ produto_id: product.id, produto_nome: product.nome }, 0);
   }
   products = products.filter(p => p.id !== req.params.id);
-  emitLog("warn", `Produto removido: ${req.params.id}`, { produtoId: req.params.id, acao: "remover" });
+  emitLog("warn", `Produto removido: ${req.params.id}`, { produtoId: req.params.id, acao: "remover", traceId: req.traceId });
   res.json({ success: true });
 });
 
@@ -420,7 +451,7 @@ app.post("/carrinho", (req, res) => {
   carts[sessionId].updatedAt = Date.now();
   const total = carts[sessionId].items.reduce((sum, item) => sum + item.precoUnitario * item.quantity, 0);
 
-  emitLog("info", `Item adicionado ao carrinho: ${product.nome} x${quantity}`, { sessionId, productId, quantity });
+  emitLog("info", `Item adicionado ao carrinho: ${product.nome} x${quantity}`, { sessionId, productId, quantity, traceId: req.traceId });
   res.json({ sessionId, items: carts[sessionId].items, total });
 });
 
@@ -443,7 +474,7 @@ app.delete("/carrinho/:itemIndex", (req, res) => {
     carrinhosAtivos.dec(1);
   }
 
-  emitLog("info", `Item removido do carrinho: ${removed.nome}`, { sessionId, productId: removed.productId });
+  emitLog("info", `Item removido do carrinho: ${removed.nome}`, { sessionId, productId: removed.productId, traceId: req.traceId });
   res.json({ success: true });
 });
 
@@ -475,6 +506,10 @@ app.post("/pedidos", (req, res) => {
     product.estoque -= item.quantity;
     estoqueAtual.set({ produto_id: product.id, produto_nome: product.nome }, product.estoque);
     produtosVendidosTotal.inc({ categoria: product.categoria }, item.quantity);
+    // Aviso de estoque baixo
+    if (product.estoque < 5) {
+      emitLog("warn", `Estoque baixo: ${product.nome} (ID: ${product.id}) — apenas ${product.estoque} unidade(s) restante(s)`, { produtoId: product.id, estoque: product.estoque, traceId: req.traceId });
+    }
     return { ...item };
   });
 
@@ -509,7 +544,8 @@ app.post("/pedidos", (req, res) => {
     pedidoId: order.id,
     valor: total,
     itens: orderItems.length,
-    duracaoSegundos: checkoutDuration
+    duracaoSegundos: checkoutDuration,
+    traceId: req.traceId
   });
 
   res.status(201).json(order);
@@ -553,7 +589,7 @@ app.post("/pedidos/:id/pagamento", (req, res) => {
 
   emitLog(aprovado ? "info" : "warn",
     `Pagamento ${aprovado ? "aprovado" : "rejeitado"} para pedido ${order.id} — R$ ${(order.total / 100).toFixed(2)}`,
-    { pedidoId: order.id, status: order.paymentStatus, valor: order.total }
+    { pedidoId: order.id, status: order.paymentStatus, valor: order.total, traceId: req.traceId }
   );
 
   res.json({
@@ -626,10 +662,10 @@ app.post("/chaos/log-flood", (req, res) => {
         const isSuccess = Math.random() < 0.2;
         if (isSuccess) {
           const email = "aldo@empresa.com";
-          emitLog("info", `Login realizado com sucesso para o e-mail: ${email}`, { email });
+          emitLog("info", `Login realizado com sucesso para o e-mail: ${email}`, { email, traceId: "chaos-log-flood-worker" });
         } else {
           const email = `usuario-inexistente-${Math.floor(Math.random() * 1000)}@empresa.com`;
-          emitLog("warn", `Login falhou: Credenciais inválidas (E-mail não cadastrado: ${email}). Código de erro: 401`, { email, status_code: 401 });
+          emitLog("warn", `Login falhou: Credenciais inválidas (E-mail não cadastrado: ${email}). Código de erro: 401`, { email, status_code: 401, traceId: "chaos-log-flood-worker" });
         }
       }, 200);
     }
@@ -647,5 +683,5 @@ app.post("/chaos/log-flood", (req, res) => {
 // INICIALIZAÇÃO DO SERVIDOR
 // ============================================================
 app.listen(3000, () => {
-  emitLog("info", "Servidor de e-commerce com observabilidade iniciado na porta 3000", { port: 3000 });
+  emitLog("info", "Servidor de e-commerce com observabilidade iniciado na porta 3000", { port: 3000, traceId: "server-startup" });
 });
