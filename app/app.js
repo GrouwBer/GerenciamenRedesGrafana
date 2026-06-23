@@ -170,7 +170,11 @@ const LOG_LEVEL = LOG_LEVELS[process.env.LOG_LEVEL] ?? LOG_LEVELS.info;
 // FUNÇÃO AUXILIAR DE LOGS (Formato JSON limpo para o Promtail/Loki)
 // ============================================================
 function emitLog(level, msg, extra = {}) {
-  if (LOG_LEVELS[level] === undefined || LOG_LEVELS[level] > LOG_LEVEL) return;
+  if (LOG_LEVELS[level] === undefined) {
+    console.warn(`[emitLog] Nivel de log desconhecido: "${level}". Use: error, warn, info, debug. Mensagem original: ${msg}`);
+    return;
+  }
+  if (LOG_LEVELS[level] > LOG_LEVEL) return;
   logsGeneratedTotal.inc({ level });
   const logEntry = {
     level,
@@ -288,7 +292,7 @@ app.post("/register", (req, res) => {
 
 app.post("/login", (req, res) => {
   const { email } = req.body;
-  emitLog("info", `Tentativa de login iniciada para o e-mail: ${email}`, { email });
+  emitLog("info", `Tentativa de login iniciada para o e-mail: ${email}`, { email, traceId: req.traceId });
   const user = users.find(u => u.email === email);
   if (!user) {
     emitLog("warn", `Login falhou: Credenciais inválidas (E-mail não cadastrado: ${email}). Código de erro: 401`, { email, status_code: 401, traceId: req.traceId });
@@ -308,13 +312,13 @@ app.put("/users/:id", (req, res) => {
     user.name = req.body.name || user.name;
     user.email = req.body.email || user.email;
   }
-  emitLog("info", `Dados do usuário atualizados. ID: ${req.params.id}`, { userId: req.params.id });
+  emitLog("info", `Dados do usuário atualizados. ID: ${req.params.id}`, { userId: req.params.id, traceId: req.traceId });
   res.json(user || { error: "not_found" });
 });
 
 app.delete("/users/:id", (req, res) => {
   users = users.filter(u => u.id !== req.params.id);
-  emitLog("warn", `Usuário removido do armazenamento. ID: ${req.params.id}`, { userId: req.params.id });
+  emitLog("warn", `Usuário removido do armazenamento. ID: ${req.params.id}`, { userId: req.params.id, traceId: req.traceId });
   res.json({ success: true });
 });
 
@@ -658,10 +662,10 @@ app.post("/chaos/log-flood", (req, res) => {
         const isSuccess = Math.random() < 0.2;
         if (isSuccess) {
           const email = "aldo@empresa.com";
-          emitLog("info", `Login realizado com sucesso para o e-mail: ${email}`, { email });
+          emitLog("info", `Login realizado com sucesso para o e-mail: ${email}`, { email, traceId: "chaos-log-flood-worker" });
         } else {
           const email = `usuario-inexistente-${Math.floor(Math.random() * 1000)}@empresa.com`;
-          emitLog("warn", `Login falhou: Credenciais inválidas (E-mail não cadastrado: ${email}). Código de erro: 401`, { email, status_code: 401 });
+          emitLog("warn", `Login falhou: Credenciais inválidas (E-mail não cadastrado: ${email}). Código de erro: 401`, { email, status_code: 401, traceId: "chaos-log-flood-worker" });
         }
       }, 200);
     }
@@ -679,5 +683,5 @@ app.post("/chaos/log-flood", (req, res) => {
 // INICIALIZAÇÃO DO SERVIDOR
 // ============================================================
 app.listen(3000, () => {
-  emitLog("info", "Servidor de e-commerce com observabilidade iniciado na porta 3000", { port: 3000 });
+  emitLog("info", "Servidor de e-commerce com observabilidade iniciado na porta 3000", { port: 3000, traceId: "server-startup" });
 });
