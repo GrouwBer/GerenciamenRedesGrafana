@@ -137,6 +137,121 @@ describe('POST /carrinho', () => {
   });
 });
 
+describe('GET /simular/status', () => {
+  it('retorna status completo do sistema', async () => {
+    const res = await request(app).get('/simular/status');
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toHaveProperty('usuarios');
+    expect(res.body).toHaveProperty('produtos');
+    expect(res.body).toHaveProperty('pedidos');
+    expect(res.body).toHaveProperty('carrinhosAtivos');
+    expect(res.body).toHaveProperty('receitaTotal');
+    expect(res.body).toHaveProperty('receitaFormatada');
+    expect(res.body).toHaveProperty('chaos');
+    expect(res.body.chaos).toHaveProperty('cpuActive');
+    expect(res.body.chaos).toHaveProperty('memoryActive');
+    expect(res.body.chaos).toHaveProperty('errorRateActive');
+  });
+});
+
+describe('POST /simular/carrinhos', () => {
+  it('cria múltiplos carrinhos com sucesso', async () => {
+    const res = await request(app)
+      .post('/simular/carrinhos')
+      .send({ quantidade: 3, maxItensPorCarrinho: 2 });
+    expect(res.statusCode).toBe(201);
+    expect(res.body.carrinhos.length).toBe(3);
+    expect(res.body.totalCarrinhosAtivos).toBeGreaterThanOrEqual(3);
+  });
+
+  it('retorna 400 se quantidade > 50', async () => {
+    const res = await request(app)
+      .post('/simular/carrinhos')
+      .send({ quantidade: 100 });
+    expect(res.statusCode).toBe(400);
+  });
+});
+
+describe('POST /simular/compras', () => {
+  it('simula compras em massa', async () => {
+    const res = await request(app)
+      .post('/simular/compras')
+      .send({ quantidade: 5 });
+    expect(res.statusCode).toBe(201);
+    expect(res.body.criados).toBeGreaterThanOrEqual(0);
+    expect(res.body).toHaveProperty('pagos');
+    expect(res.body).toHaveProperty('rejeitados');
+    expect(res.body).toHaveProperty('falhos');
+    expect(res.body.totalPedidos).toBeGreaterThanOrEqual(0);
+  });
+
+  it('retorna 400 se quantidade > 100', async () => {
+    const res = await request(app)
+      .post('/simular/compras')
+      .send({ quantidade: 200 });
+    expect(res.statusCode).toBe(400);
+  });
+});
+
+describe('POST /simular/estoque', () => {
+  it('adiciona estoque a todos os produtos', async () => {
+    const res = await request(app)
+      .post('/simular/estoque')
+      .send({ operacao: 'adicionar', quantidade: 5 });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.afetados.length).toBeGreaterThan(0);
+    res.body.afetados.forEach(p => {
+      expect(p.depois).toBe(p.antes + 5);
+    });
+  });
+
+  it('remove estoque de produtos específicos', async () => {
+    const res = await request(app)
+      .post('/simular/estoque')
+      .send({ operacao: 'remover', quantidade: 3, produtoIds: ['p1', 'p2'] });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.afetados.length).toBe(2);
+  });
+
+  it('retorna 400 para operação inválida', async () => {
+    const res = await request(app)
+      .post('/simular/estoque')
+      .send({ operacao: 'multiplicar', quantidade: 5 });
+    expect(res.statusCode).toBe(400);
+  });
+});
+
+describe('POST /simular/usuarios', () => {
+  it('cria usuários aleatórios', async () => {
+    const res = await request(app)
+      .post('/simular/usuarios')
+      .send({ quantidade: 4 });
+    expect(res.statusCode).toBe(201);
+    expect(res.body.usuarios.length).toBe(4);
+    expect(res.body.totalUsuarios).toBeGreaterThanOrEqual(4);
+    expect(res.body.usuarios[0]).toHaveProperty('name');
+    expect(res.body.usuarios[0]).toHaveProperty('email');
+  });
+});
+
+describe('POST /simular/reset', () => {
+  it('reseta o sistema ao estado inicial', async () => {
+    // Primeiro cria alguns pedidos e usuários
+    await request(app).post('/simular/compras').send({ quantidade: 3 });
+    await request(app).post('/simular/usuarios').send({ quantidade: 3 });
+
+    const res = await request(app).post('/simular/reset').send();
+    expect(res.statusCode).toBe(200);
+    expect(res.body.mensagem).toMatch(/resetado/i);
+
+    // Verifica estado pós-reset
+    const status = await request(app).get('/simular/status');
+    expect(status.body.pedidos).toBe(0);
+    expect(status.body.carrinhosAtivos).toBe(0);
+    expect(status.body.produtos).toBe(10);
+  });
+});
+
 describe('X-Trace-Id header', () => {
   it('inclui header X-Trace-Id nas respostas (requer PR #8 mergeado)', async () => {
     const res = await request(app).get('/health');

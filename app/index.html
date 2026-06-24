@@ -120,6 +120,69 @@
         </div>
       </div>
 
+      <!-- SIMULAÇÕES -->
+      <div class="bg-dark-card border border-dark-border rounded-xl p-5">
+        <h3 class="text-white font-bold border-b border-dark-border pb-2 text-md text-brand-accent mb-3">🎮 Simulações</h3>
+        <div class="grid grid-cols-2 lg:grid-cols-3 gap-3">
+          <!-- Carrinhos -->
+          <div class="bg-slate-950 p-3 rounded border border-dark-border flex flex-col gap-2">
+            <span class="text-xs font-bold text-white">🛒 Múltiplos Carrinhos</span>
+            <div class="flex gap-2 items-center">
+              <input id="sim_carts_qty" type="number" value="5" min="1" max="50" class="w-16 bg-dark-card border border-dark-border text-xs rounded p-1 text-white text-center" />
+              <span class="text-[10px] text-slate-400">carrinhos</span>
+            </div>
+            <button id="btn_sim_carts" class="bg-brand-primary hover:bg-brand-hover text-white text-xs px-3 py-1.5 rounded font-semibold transition w-full">Criar</button>
+          </div>
+
+          <!-- Compras -->
+          <div class="bg-slate-950 p-3 rounded border border-dark-border flex flex-col gap-2">
+            <span class="text-xs font-bold text-white">💳 Compras em Massa</span>
+            <div class="flex gap-2 items-center">
+              <input id="sim_buys_qty" type="number" value="10" min="1" max="100" class="w-16 bg-dark-card border border-dark-border text-xs rounded p-1 text-white text-center" />
+              <span class="text-[10px] text-slate-400">pedidos</span>
+            </div>
+            <button id="btn_sim_buys" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs px-3 py-1.5 rounded font-semibold transition w-full">Executar</button>
+          </div>
+
+          <!-- Estoque -->
+          <div class="bg-slate-950 p-3 rounded border border-dark-border flex flex-col gap-2">
+            <span class="text-xs font-bold text-white">📦 Ajustar Estoque</span>
+            <select id="sim_stock_op" class="w-full bg-dark-card border border-dark-border text-xs rounded p-1 text-white">
+              <option value="adicionar">Adicionar +10</option>
+              <option value="remover">Remover -10</option>
+              <option value="definir">Definir = 10</option>
+            </select>
+            <button id="btn_sim_stock" class="bg-amber-600 hover:bg-amber-500 text-white text-xs px-3 py-1.5 rounded font-semibold transition w-full">Aplicar</button>
+          </div>
+
+          <!-- Usuários -->
+          <div class="bg-slate-950 p-3 rounded border border-dark-border flex flex-col gap-2">
+            <span class="text-xs font-bold text-white">👥 Gerar Usuários</span>
+            <div class="flex gap-2 items-center">
+              <input id="sim_users_qty" type="number" value="5" min="1" max="100" class="w-16 bg-dark-card border border-dark-border text-xs rounded p-1 text-white text-center" />
+              <span class="text-[10px] text-slate-400">usuários</span>
+            </div>
+            <button id="btn_sim_users" class="bg-purple-600 hover:bg-purple-500 text-white text-xs px-3 py-1.5 rounded font-semibold transition w-full">Criar</button>
+          </div>
+
+          <!-- Status -->
+          <div class="bg-slate-950 p-3 rounded border border-dark-border flex flex-col gap-2">
+            <span class="text-xs font-bold text-white">📊 Status do Sistema</span>
+            <div id="sim_status_display" class="text-[10px] text-slate-400 leading-relaxed flex-1">
+              Clique para carregar...
+            </div>
+            <button id="btn_sim_status" class="bg-slate-700 hover:bg-slate-600 text-white text-xs px-3 py-1.5 rounded font-semibold transition w-full">Atualizar</button>
+          </div>
+
+          <!-- Reset -->
+          <div class="bg-slate-950 p-3 rounded border border-dark-border flex flex-col gap-2">
+            <span class="text-xs font-bold text-red-400">🔄 Resetar Sistema</span>
+            <span class="text-[10px] text-slate-500">Volta ao estado inicial (perde tudo)</span>
+            <button id="btn_sim_reset" class="bg-red-700 hover:bg-red-600 text-white text-xs px-3 py-1.5 rounded font-semibold transition w-full">Resetar</button>
+          </div>
+        </div>
+      </div>
+
       <!-- CONSOLE -->
       <div class="bg-slate-950 border border-dark-border rounded-xl overflow-hidden shadow-2xl">
         <div class="bg-slate-900 px-4 py-2 text-xs font-mono text-slate-400 border-b border-dark-border">📟 Console Live Output</div>
@@ -377,6 +440,85 @@
             clientTrafficInterval = null;
             printLog("📡 Tráfego de rede parado.");
           }
+        }
+      });
+
+      // ============================================================
+      // SIMULAÇÕES
+      // ============================================================
+      document.getElementById("btn_sim_carts").addEventListener("click", async () => {
+        const qty = parseInt(document.getElementById("sim_carts_qty").value) || 5;
+        const data = await request("/simular/carrinhos", { quantidade: qty, maxItensPorCarrinho: 3 }, "POST");
+        if (data && !data.error) {
+          printLog(`🛒 ${data.mensagem} (Total ativos: ${data.totalCarrinhosAtivos})`);
+          loadCart();
+        } else if (data) {
+          printLog(`⚠️ ${data.error}`);
+        }
+      });
+
+      document.getElementById("btn_sim_buys").addEventListener("click", async () => {
+        const qty = parseInt(document.getElementById("sim_buys_qty").value) || 10;
+        const data = await request("/simular/compras", { quantidade: qty }, "POST");
+        if (data && !data.error) {
+          printLog(`💳 ${data.mensagem}: ${data.pagos} pagos, ${data.rejeitados} rejeitados, ${data.falhos} falhos`);
+          loadProducts();
+          loadOrders();
+        } else if (data) {
+          printLog(`⚠️ ${data.error}`);
+        }
+      });
+
+      document.getElementById("btn_sim_stock").addEventListener("click", async () => {
+        const op = document.getElementById("sim_stock_op").value;
+        const data = await request("/simular/estoque", { operacao: op, quantidade: 10 }, "POST");
+        if (data && !data.error) {
+          printLog(`📦 ${data.mensagem}`);
+          loadProducts();
+        } else if (data) {
+          printLog(`⚠️ ${data.error}`);
+        }
+      });
+
+      document.getElementById("btn_sim_users").addEventListener("click", async () => {
+        const qty = parseInt(document.getElementById("sim_users_qty").value) || 5;
+        const data = await request("/simular/usuarios", { quantidade: qty }, "POST");
+        if (data && !data.error) {
+          printLog(`👥 ${data.mensagem} (Total: ${data.totalUsuarios})`);
+        } else if (data) {
+          printLog(`⚠️ ${data.error}`);
+        }
+      });
+
+      document.getElementById("btn_sim_status").addEventListener("click", async () => {
+        const data = await request("/simular/status");
+        if (data && !data.error) {
+          const display = document.getElementById("sim_status_display");
+          display.innerHTML = `
+            👤 ${data.usuarios} usuários<br>
+            📦 ${data.produtos} produtos (${data.produtosEsgotados} esgotados)<br>
+            🛒 ${data.carrinhosAtivos} carrinhos<br>
+            📋 ${data.pedidos} pedidos<br>
+            💰 ${data.receitaFormatada}<br>
+            🔴 Caos: ${data.chaos.cpuActive || data.chaos.memoryActive || data.chaos.errorRateActive || data.chaos.logFloodActive ? 'ATIVO' : 'inativo'}
+          `;
+          printLog(`📊 Status: ${data.produtos} produtos, ${data.pedidos} pedidos, ${data.carrinhosAtivos} carrinhos`);
+        }
+      });
+
+      document.getElementById("btn_sim_reset").addEventListener("click", async () => {
+        if (!confirm("Tem certeza? Isso vai apagar TODOS os pedidos, carrinhos e usuários, e restaurar o estoque inicial.")) return;
+        const data = await request("/simular/reset", null, "POST");
+        if (data && !data.error) {
+          printLog(`🔄 ${data.mensagem}`);
+          loadProducts();
+          loadCart();
+          loadOrders();
+          // Resetar selects de caos
+          document.getElementById("chaos_errors").value = "false";
+          document.getElementById("chaos_cpu").value = "false";
+          document.getElementById("chaos_memory").value = "false";
+          document.getElementById("chaos_logs").value = "false";
         }
       });
 

@@ -113,6 +113,11 @@ const carrinhosAtivos = new promClient.Gauge({
   help: "Número de carrinhos abertos no momento"
 });
 
+const usuariosTotal = new promClient.Gauge({
+  name: "usuarios_total",
+  help: "Número total de usuários cadastrados"
+});
+
 const pedidoValor = new promClient.Histogram({
   name: "pedido_valor",
   help: "Distribuição dos valores dos pedidos",
@@ -129,6 +134,7 @@ const checkoutDuracaoSegundos = new promClient.Histogram({
 // ESTADO DO SISTEMA (Em Memória)
 // ============================================================
 let users = [{ id: "1", name: "Aldo Cesar", email: "aldo@empresa.com", role: "admin" }];
+usuariosTotal.set(users.length);
 let chaosErrorRate = false;
 let cpuWorkers = [];
 let memoryChunks = [];
@@ -286,6 +292,7 @@ app.post("/register", (req, res) => {
   const { name, email } = req.body;
   const newUser = { id: crypto.randomUUID(), name, email, role: "user" };
   users.push(newUser);
+  usuariosTotal.set(users.length);
   emitLog("info", `Novo usuário registrado com sucesso. E-mail: ${newUser.email}, ID: ${newUser.id}`, { userId: newUser.id, email: newUser.email, traceId: req.traceId });
   res.status(201).json(newUser);
 });
@@ -318,6 +325,7 @@ app.put("/users/:id", (req, res) => {
 
 app.delete("/users/:id", (req, res) => {
   users = users.filter(u => u.id !== req.params.id);
+  usuariosTotal.set(users.length);
   emitLog("warn", `Usuário removido do armazenamento. ID: ${req.params.id}`, { userId: req.params.id, traceId: req.traceId });
   res.json({ success: true });
 });
@@ -606,7 +614,325 @@ app.get("/health", (req, res) => {
     status: "UP",
     produtos: products.length,
     pedidos: orders.length,
-    carrinhosAtivos: Object.keys(carts).length
+    carrinhosAtivos: Object.keys(carts).length,
+    chaos: {
+      cpuActive: cpuWorkers.length > 0,
+      memoryActive: !!memoryInterval,
+      errorRateActive: chaosErrorRate,
+      logFloodActive: !!logFloodInterval
+    }
+  });
+});
+
+// ============================================================
+// ENDPOINTS DE SIMULAÇÃO (CENÁRIOS DE TESTE E DEMONSTRAÇÃO)
+// ============================================================
+
+// --- Status completo do sistema ---
+app.get("/simular/status", (req, res) => {
+  const totalEstoque = products.reduce((sum, p) => sum + p.estoque, 0);
+  const produtosEsgotados = products.filter(p => p.estoque === 0).length;
+  const totalReceita = orders.reduce((sum, o) => sum + o.total, 0);
+  const pedidosPagos = orders.filter(o => o.paymentStatus === "aprovado").length;
+  const pedidosPendentes = orders.filter(o => o.paymentStatus === "aguardando").length;
+  const pedidosRejeitados = orders.filter(o => o.paymentStatus === "rejeitado").length;
+
+  res.json({
+    usuarios: users.length,
+    produtos: products.length,
+    produtosEsgotados,
+    totalEstoque,
+    carrinhosAtivos: Object.keys(carts).length,
+    pedidos: orders.length,
+    pedidosPagos,
+    pedidosPendentes,
+    pedidosRejeitados,
+    receitaTotal: totalReceita,
+    receitaFormatada: `R$ ${(totalReceita / 100).toFixed(2)}`,
+    chaos: {
+      cpuActive: cpuWorkers.length > 0,
+      memoryActive: !!memoryInterval,
+      errorRateActive: chaosErrorRate,
+      logFloodActive: !!logFloodInterval
+    }
+  });
+});
+
+// --- Criar múltiplos carrinhos com produtos aleatórios ---
+app.post("/simular/carrinhos", (req, res) => {
+  const { quantidade = 5, maxItensPorCarrinho = 3 } = req.body;
+
+  if (quantidade < 1 || quantidade > 50) {
+    return res.status(400).json({ error: "quantidade deve estar entre 1 e 50" });
+  }
+
+  const carrinhosCriados = [];
+  const produtosDisponiveis = products.filter(p => p.estoque > 0);
+
+  if (produtosDisponiveis.length === 0) {
+    return res.status(400).json({ error: "Nenhum produto com estoque disponível" });
+  }
+
+  for (let i = 0; i < quantidade; i++) {
+    const sessionId = `sim-cart-${crypto.randomUUID().slice(0, 8)}`;
+    const numItens = Math.floor(Math.random() * maxItensPorCarrinho) + 1;
+    const items = [];
+
+    // Embaralhar produtos disponíveis e pegar alguns
+    const shuffled = [...produtosDisponiveis].sort(() => Math.random() - 0.5);
+    for (let j = 0; j < Math.min(numItens, shuffled.length); j++) {
+      const produto = shuffled[j];
+      const qty = Math.floor(Math.random() * Math.min(3, produto.estoque)) + 1;
+      items.push({
+        productId: produto.id,
+        nome: produto.nome,
+        precoUnitario: produto.preco,
+        quantity: qty
+      });
+    }
+
+    carts[sessionId] = { items, updatedAt: Date.now() };
+    carrinhosAtivos.inc(1);
+    carrinhosCriados.push({ sessionId, itens: items.length });
+  }
+
+  emitLog("info", `${carrinhosCriados.length} carrinhos simulados criados`, {
+    total: carrinhosCriados.length,
+    traceId: req.traceId
+  });
+
+  res.status(201).json({
+    mensagem: `${carrinhosCriados.length} carrinhos criados com sucesso`,
+    carrinhos: carrinhosCriados,
+    totalCarrinhosAtivos: Object.keys(carts).length
+  });
+});
+
+// --- Simular compras completas (carrinho → checkout → pagamento) ---
+app.post("/simular/compras", (req, res) => {
+  const { quantidade = 10 } = req.body;
+
+  if (quantidade < 1 || quantidade > 100) {
+    return res.status(400).json({ error: "quantidade deve estar entre 1 e 100" });
+  }
+
+  const resultados = { criados: 0, pagos: 0, rejeitados: 0, falhos: 0 };
+  const produtosDisponiveis = products.filter(p => p.estoque > 0);
+
+  if (produtosDisponiveis.length === 0) {
+    return res.status(400).json({ error: "Nenhum produto com estoque disponível" });
+  }
+
+  for (let i = 0; i < quantidade; i++) {
+    const sessionId = `sim-buy-${crypto.randomUUID().slice(0, 8)}`;
+
+    // Criar carrinho com 1 a 4 itens
+    const numItens = Math.floor(Math.random() * 4) + 1;
+    const shuffled = [...produtosDisponiveis].sort(() => Math.random() - 0.5);
+    const items = [];
+    for (let j = 0; j < Math.min(numItens, shuffled.length); j++) {
+      const produto = shuffled[j];
+      const qty = Math.floor(Math.random() * Math.min(3, produto.estoque)) + 1;
+      items.push({
+        productId: produto.id,
+        nome: produto.nome,
+        precoUnitario: produto.preco,
+        quantity: qty
+      });
+    }
+
+    // Validar estoque
+    let estoqueOk = true;
+    for (const item of items) {
+      const produto = products.find(p => p.id === item.productId);
+      if (!produto || produto.estoque < item.quantity) {
+        estoqueOk = false;
+        break;
+      }
+    }
+    if (!estoqueOk) {
+      resultados.falhos++;
+      continue;
+    }
+
+    // Reduzir estoque e registrar vendas
+    const orderItems = items.map(item => {
+      const produto = products.find(p => p.id === item.productId);
+      produto.estoque -= item.quantity;
+      estoqueAtual.set({ produto_id: produto.id, produto_nome: produto.nome }, produto.estoque);
+      produtosVendidosTotal.inc({ categoria: produto.categoria }, item.quantity);
+      if (produto.estoque < 5) {
+        emitLog("warn", `Estoque baixo: ${produto.nome} — ${produto.estoque} un.`, {
+          produtoId: produto.id, estoque: produto.estoque, traceId: req.traceId
+        });
+      }
+      return { ...item };
+    });
+
+    const total = orderItems.reduce((sum, item) => sum + item.precoUnitario * item.quantity, 0);
+
+    // Criar pedido
+    const orderId = `ped-${crypto.randomUUID().slice(0, 8)}`;
+    const aprovado = Math.random() < 0.8;
+    const order = {
+      id: orderId,
+      sessionId,
+      items: orderItems,
+      total,
+      status: aprovado ? "pago" : "pendente",
+      paymentStatus: aprovado ? "aprovado" : "rejeitado",
+      createdAt: new Date().toISOString()
+    };
+
+    orders.push(order);
+    pedidosCriadosTotal.inc({ status: aprovado ? "pago" : "pendente" });
+    pagamentosTotal.inc({ status: aprovado ? "aprovado" : "rejeitado" });
+    receitaTotal.inc(aprovado ? total : 0);
+    pedidoValor.observe(total / 100);
+
+    resultados.criados++;
+    if (aprovado) resultados.pagos++;
+    else resultados.rejeitados++;
+  }
+
+  emitLog("info", `Simulação de compras: ${resultados.criados} pedidos (${resultados.pagos} pagos, ${resultados.rejeitados} rejeitados, ${resultados.falhos} falhos)`, {
+    ...resultados, traceId: req.traceId
+  });
+
+  res.status(201).json({
+    mensagem: `${resultados.criados} compras simuladas`,
+    ...resultados,
+    totalPedidos: orders.length
+  });
+});
+
+// --- Ajustar estoque de produtos em lote ---
+app.post("/simular/estoque", (req, res) => {
+  const { operacao = "adicionar", produtoIds, quantidade = 10 } = req.body;
+
+  if (!["adicionar", "remover", "definir"].includes(operacao)) {
+    return res.status(400).json({ error: "operacao deve ser: adicionar, remover ou definir" });
+  }
+
+  const qty = parseInt(quantidade);
+  if (isNaN(qty) || qty < 0) {
+    return res.status(400).json({ error: "quantidade deve ser um número >= 0" });
+  }
+
+  let alvos = products;
+  if (produtoIds && Array.isArray(produtoIds) && produtoIds.length > 0) {
+    alvos = products.filter(p => produtoIds.includes(p.id));
+  }
+
+  const afetados = [];
+  for (const p of alvos) {
+    const oldStock = p.estoque;
+    if (operacao === "adicionar") p.estoque += qty;
+    else if (operacao === "remover") p.estoque = Math.max(0, p.estoque - qty);
+    else p.estoque = qty; // definir
+
+    estoqueAtual.set({ produto_id: p.id, produto_nome: p.nome }, p.estoque);
+    afetados.push({ id: p.id, nome: p.nome, antes: oldStock, depois: p.estoque });
+
+    if (p.estoque < 5 && oldStock >= 5) {
+      emitLog("warn", `Estoque baixo após ajuste: ${p.nome} — ${p.estoque} un.`, {
+        produtoId: p.id, estoque: p.estoque, traceId: req.traceId
+      });
+    }
+  }
+
+  emitLog("info", `Estoque ajustado: ${operacao} ${qty} un. em ${afetados.length} produto(s)`, {
+    operacao, quantidade: qty, afetados: afetados.length, traceId: req.traceId
+  });
+
+  res.json({ mensagem: `Estoque ${operacao}: ${qty} un. em ${afetados.length} produto(s)`, afetados });
+});
+
+// --- Gerar usuários aleatórios ---
+app.post("/simular/usuarios", (req, res) => {
+  const { quantidade = 5 } = req.body;
+
+  if (quantidade < 1 || quantidade > 100) {
+    return res.status(400).json({ error: "quantidade deve estar entre 1 e 100" });
+  }
+
+  const nomes = ["Carlos Silva", "Ana Souza", "Pedro Lima", "Mariana Costa", "João Oliveira",
+    "Beatriz Santos", "Lucas Almeida", "Fernanda Rocha", "Rafael Martins", "Juliana Pereira"];
+  const dominios = ["gmail.com", "outlook.com", "empresa.com", "yahoo.com.br", "hotmail.com"];
+
+  const criados = [];
+  for (let i = 0; i < quantidade; i++) {
+    const nome = nomes[Math.floor(Math.random() * nomes.length)] + (Math.random() < 0.3 ? ` ${Math.floor(Math.random() * 900 + 100)}` : "");
+    const email = nome.toLowerCase().replace(/\s/g, ".").normalize("NFD").replace(/[\u0300-\u036f]/g, "") +
+      Math.floor(Math.random() * 100) + "@" + dominios[Math.floor(Math.random() * dominios.length)];
+    const user = { id: crypto.randomUUID(), name: nome, email, role: Math.random() < 0.15 ? "admin" : "user" };
+    users.push(user);
+    criados.push({ id: user.id, name: user.name, email: user.email, role: user.role });
+  }
+  usuariosTotal.set(users.length);
+
+  emitLog("info", `${criados.length} usuários simulados criados`, {
+    total: criados.length, traceId: req.traceId
+  });
+
+  res.status(201).json({ mensagem: `${criados.length} usuários criados`, usuarios: criados, totalUsuarios: users.length });
+});
+
+// --- Resetar estado do sistema ---
+app.post("/simular/reset", (req, res) => {
+  // Resetar produtos ao estado inicial
+  products = [
+    { id: "p1", nome: "Notebook Gamer RTX 4060", descricao: "Intel i7, 16GB RAM, SSD 512GB", preco: 459900, estoque: 15, categoria: "eletronicos" },
+    { id: "p2", nome: "Smartphone Galaxy S25", descricao: "128GB, Câmera 50MP, 5G", preco: 329900, estoque: 23, categoria: "eletronicos" },
+    { id: "p3", nome: "Fone Bluetooth ANC", descricao: "Cancelamento de ruído ativo, 30h bateria", preco: 29990, estoque: 50, categoria: "acessorios" },
+    { id: "p4", nome: "Monitor Ultrawide 34''", descricao: "3440x1440, 144Hz, Curvo", preco: 289900, estoque: 8, categoria: "eletronicos" },
+    { id: "p5", nome: "Teclado Mecânico RGB", descricao: "Switch Blue, Layout ABNT2", preco: 34990, estoque: 40, categoria: "perifericos" },
+    { id: "p6", nome: "Mouse Gamer 16000 DPI", descricao: "Sensor óptico, 8 botões programáveis", preco: 19990, estoque: 35, categoria: "perifericos" },
+    { id: "p7", nome: "Webcam 4K Pro", descricao: "Autofoco, Microfone integrado", preco: 45990, estoque: 3, categoria: "acessorios" },
+    { id: "p8", nome: "SSD NVMe 1TB", descricao: "Leitura 7000MB/s, PCIe 4.0", preco: 49990, estoque: 60, categoria: "componentes" },
+    { id: "p9", nome: "Cadeira Gamer Ergonômica", descricao: "Reclinável, Apoio lombar ajustável", preco: 189900, estoque: 12, categoria: "moveis" },
+    { id: "p10", nome: "Hub USB-C 7 Portas", descricao: "HDMI 4K, USB 3.0, Leitor SD", preco: 15990, estoque: 0, categoria: "acessorios" }
+  ];
+  nextProductId = 11;
+
+  // Resetar gauges de estoque
+  products.forEach(p => {
+    estoqueAtual.set({ produto_id: p.id, produto_nome: p.nome }, p.estoque);
+  });
+
+  // Limpar carrinhos
+  const cartsCount = Object.keys(carts).length;
+  Object.keys(carts).forEach(k => delete carts[k]);
+  carrinhosAtivos.set(0);
+
+  // Resetar pedidos (mantendo o array, mas limpando)
+  // Nota: counters do Prometheus não resetam (são acumulativos), mas o estado volta ao inicial
+  orders = [];
+
+  // Resetar usuários
+  users = [{ id: "1", name: "Aldo Cesar", email: "aldo@empresa.com", role: "admin" }];
+  usuariosTotal.set(users.length);
+
+  // Desativar todos os experimentos de caos
+  chaosErrorRate = false;
+  chaosErrorRateActive.set(0);
+  cpuWorkers.forEach(w => w.terminate());
+  cpuWorkers = [];
+  chaosCpuActive.set(0);
+  if (memoryInterval) { clearInterval(memoryInterval); memoryInterval = null; }
+  memoryChunks = [];
+  chaosMemoryActive.set(0);
+  if (logFloodInterval) { clearInterval(logFloodInterval); logFloodInterval = null; }
+  chaosLogFloodActive.set(0);
+
+  if (global.gc) global.gc();
+
+  emitLog("warn", "Sistema resetado ao estado inicial", { traceId: req.traceId });
+
+  res.json({
+    mensagem: "Sistema resetado com sucesso",
+    carrinhosRemovidos: cartsCount,
+    estado: { produtos: products.length, usuarios: users.length, pedidos: 0, carrinhosAtivos: 0 }
   });
 });
 

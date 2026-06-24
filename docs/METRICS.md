@@ -21,6 +21,7 @@ Todas as métricas são expostas em `GET /metrics` e coletadas pelo Prometheus a
 |------|-----------|--------|
 | `estoque_atual` | Quantidade em estoque por produto | `produto_id`, `produto_nome` |
 | `carrinhos_ativos` | Número de carrinhos abertos | — |
+| `usuarios_total` | Número total de usuários cadastrados | — |
 
 ### Histogramas
 
@@ -79,28 +80,61 @@ Todas as métricas são expostas em `GET /metrics` e coletadas pelo Prometheus a
 
 ```promql
 # Taxa de pedidos por minuto
-rate(pedidos_criados_total[1m])
+rate(pedidos_criados_total[$__rate_interval])
 
 # Taxa de aprovação de pagamentos (%)
-sum(rate(pagamentos_total{status="aprovado"}[5m])) / sum(rate(pagamentos_total[5m])) * 100
+sum(rate(pagamentos_total{status="aprovado"}[$__rate_interval])) / sum(rate(pagamentos_total[$__rate_interval])) * 100
+
+# Taxa de recusa de pagamentos (%)
+(1 - (sum(rate(pagamentos_total{status="aprovado"}[$__rate_interval])) / sum(rate(pagamentos_total[$__rate_interval])))) * 100
 
 # Valor médio dos pedidos (em reais)
-rate(pedido_valor_sum[5m]) / rate(pedido_valor_count[5m])
+rate(pedido_valor_sum[$__rate_interval]) / rate(pedido_valor_count[$__rate_interval])
 
 # Produtos com menos de 5 unidades em estoque
 estoque_atual < 5
 
 # Receita por minuto (em reais)
-rate(receita_total[1m]) / 100
+rate(receita_total[$__rate_interval]) * 60
 
 # Itens vendidos por categoria (por minuto)
-sum(rate(produtos_vendidos_total[1m])) by (categoria)
+sum(rate(produtos_vendidos_total[$__rate_interval])) by (categoria)
 
 # Tempo médio de checkout (segundos)
-rate(checkout_duracao_segundos_sum[5m]) / rate(checkout_duracao_segundos_count[5m])
+rate(checkout_duracao_segundos_sum[$__rate_interval]) / rate(checkout_duracao_segundos_count[$__rate_interval])
 
 # Taxa de erro HTTP (%)
-(sum(rate(http_requests_total{status_code=~"5.."}[1m])) or vector(0)) / sum(rate(http_requests_total[1m])) * 100
+(sum(rate(http_requests_total{status_code=~"5.."}[$__rate_interval])) or vector(0)) / sum(rate(http_requests_total[$__rate_interval])) * 100
+
+# --- NOVAS QUERIES (BLOCO 5 — SLI/SLO) ---
+
+# p95 Latência do Checkout (segundos)
+histogram_quantile(0.95, rate(checkout_duracao_segundos_bucket[$__rate_interval]))
+
+# Apdex Score do Checkout (T=2s, 4T=8s usando bucket le=5 como tolerado)
+(rate(checkout_duracao_segundos_bucket{le="2"}[$__rate_interval]) + (rate(checkout_duracao_segundos_bucket{le="5"}[$__rate_interval]) - rate(checkout_duracao_segundos_bucket{le="2"}[$__rate_interval])) / 2) / rate(checkout_duracao_segundos_bucket{le="+Inf"}[$__rate_interval])
+
+# Orçamento de Erro Restante (SLO 99%)
+((1 - (sum(rate(http_requests_total{status_code=~"5.."}[$__rate_interval])) / sum(rate(http_requests_total[$__rate_interval])))) / 0.99) * 100
+
+# Vazão HTTP (bytes/s)
+sum(rate(http_request_bytes_total[$__rate_interval]))  # Entrada (Download)
+sum(rate(http_response_bytes_total[$__rate_interval])) # Saída (Upload)
+
+# Volume de Logs por Nível
+sum by (level) (rate(logs_generated_total[$__rate_interval]))
+
+# Distribuição de Valor dos Pedidos (Heatmap)
+sum(rate(pedido_valor_bucket[$__rate_interval])) by (le)
+
+# Top 5 Rotas por Volume de Requisições
+topk(5, sum(rate(http_requests_total[$__rate_interval])) by (route))
+
+# Status das Alavancas de Caos
+chaos_cpu_active
+chaos_memory_active
+chaos_error_rate_active
+chaos_log_flood_active
 ```
 
 ---
